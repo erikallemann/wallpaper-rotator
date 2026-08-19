@@ -1,0 +1,7 @@
+{
+  "ImageFolder": "%USERPROFILE%\\Pictures\\Wallpapers",
+  "IntervalMinutes": 15,
+  "DesktopCheckSeconds": 2,
+  "IncludeSubfolders": false,
+  "ErrorLogPath": "%LOCALAPPDATA%\\WallpaperRotator\\errors.log"
+}
