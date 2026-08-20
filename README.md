@@ -1,20 +1,146 @@
 # Wallpaper Rotator
 
-A small, dependency-free PowerShell wallpaper rotator for Windows 11 virtual desktops. It rotates ordinary static **Picture** backgrounds instead of enabling Windows' built-in slideshow.
+A lightweight, dependency-free PowerShell wallpaper rotator for Windows 11 virtual desktops. It periodically selects an image and applies it as an ordinary static **Picture**, avoiding Windows' unsupported multi-desktop slideshow mode.
 
-## Why this exists
+## Quickstart
 
-Windows 11 supports a different Picture on each virtual desktop, but its built-in Slideshow background is not supported when multiple virtual desktops are in use. Windows can also restore a desktop's previously saved Picture when you switch to it.
+Requirements: Windows 11, Windows PowerShell 5.1 or PowerShell 7, and a folder containing `.jpg`, `.jpeg`, `.png`, or `.webp` images.
 
-Wallpaper Rotator keeps one selected image as the desired Picture. Every rotation interval it chooses another image. Between rotations it checks the active desktop; if switching desktops restored a different image, it reapplies the desired Picture. It never creates, switches, enumerates, or modifies virtual desktops.
+1. Copy the sample configuration:
 
-## API choice
+   ```powershell
+   Copy-Item .\config.sample.json .\config.json
+   ```
+
+2. Set `ImageFolder` in `config.json`:
+
+   ```json
+   {
+     "ImageFolder": "%USERPROFILE%\\Pictures\\Wallpapers",
+     "IntervalMinutes": 15,
+     "DesktopCheckSeconds": 2,
+     "IncludeSubfolders": false,
+     "ErrorLogPath": "%LOCALAPPDATA%\\WallpaperRotator\\errors.log"
+   }
+   ```
+
+3. Change the wallpaper once and exit:
+
+   ```powershell
+   .\WallpaperRotator.ps1 -Once
+   ```
+
+4. Or run the continuous rotator in the current window:
+
+   ```powershell
+   .\WallpaperRotator.ps1
+   ```
+
+PowerShell parameters use one dash, so the option is `-Once`, not `--once`.
+
+If script execution is blocked, unblock this local script once:
+
+```powershell
+Unblock-File .\WallpaperRotator.ps1
+```
+
+Errors are written to `%LOCALAPPDATA%\WallpaperRotator\errors.log` by default. Successful rotations are intentionally not logged.
+
+## Task Scheduler
+
+Task Scheduler is the recommended way to start the continuous rotator at login without a visible console window.
+
+1. Open **Task Scheduler** and choose **Create Task**.
+2. Under **General**:
+   - Name the task `Wallpaper Rotator`.
+   - Select **Run only when user is logged on**.
+   - Leave **Run with highest privileges** cleared.
+3. Under **Triggers**, add **At log on** for your user.
+4. Under **Actions**, add **Start a program**:
+   - Program/script: `powershell.exe`
+   - Arguments, replacing both paths:
+
+     ```text
+     -NoProfile -NonInteractive -WindowStyle Hidden -File "C:\path\to\WallpaperRotator.ps1" -ConfigPath "C:\path\to\config.json"
+     ```
+
+5. Under **Conditions**, optionally clear **Start the task only if the computer is on AC power**.
+6. Under **Settings**, select **Do not start a new instance**.
+7. Save the task and choose **Run** to test it.
+
+PowerShell 7 users can use the full path to `pwsh.exe` instead. The task must run in the signed-in user's interactive session; a SYSTEM task cannot reliably change that user's wallpaper.
+
+### Control the scheduled rotator
+
+Check its status:
+
+```powershell
+Get-ScheduledTask -TaskName "Wallpaper Rotator"
+```
+
+Stop and start it:
+
+```powershell
+Stop-ScheduledTask -TaskName "Wallpaper Rotator"
+Start-ScheduledTask -TaskName "Wallpaper Rotator"
+```
+
+Restarting the task also forces an immediate new selection. This is the recommended way to force a rotation while the scheduled rotator is enabled.
+
+Do not run a separate `-Once` process while the scheduled task is running. The continuous process keeps its selected image in memory and may reapply it after the one-shot process exits. Use `-Once` when the scheduled task is stopped, or restart the task to rotate immediately.
+
+## Configuration and image changes
+
+| Setting | Default | Meaning |
+|---|---:|---|
+| `ImageFolder` | required | Folder containing wallpaper images |
+| `IntervalMinutes` | `15` | Minutes between new selections |
+| `DesktopCheckSeconds` | `2` | Delay before correcting a wallpaper restored by a desktop switch |
+| `IncludeSubfolders` | `false` | Search the image folder recursively |
+| `ErrorLogPath` | local app data | Path for useful, deduplicated errors |
+
+Environment variables such as `%USERPROFILE%` are supported in configured paths. Relative paths are resolved relative to `config.json`.
+
+### Changing images
+
+Image-folder contents are read dynamically; adding or removing image files does not require a restart.
+
+- Added images become eligible at the next rotation.
+- Removed images cannot be selected by later rotations.
+- If the currently selected file is deleted, the rotator normally chooses a replacement within `DesktopCheckSeconds`.
+- Unsupported extensions are ignored.
+- If only one usable image remains, repeating it is unavoidable.
+
+Windows must be able to use the format directly. JPG, JPEG, and PNG work on normal Windows 11 installations. WEBP is passed directly to Windows and depends on installed Windows codec support.
+
+### Changing configuration
+
+Configuration is read only when the process starts. After changing the wallpaper directory, interval, recursion setting, or log path, restart the scheduled task:
+
+```powershell
+Stop-ScheduledTask -TaskName "Wallpaper Rotator"
+Start-ScheduledTask -TaskName "Wallpaper Rotator"
+```
+
+The restarted process reads the new configuration and immediately selects an image from the configured folder. Missing and empty folders are handled without crashing; the rotator records an error and periodically retries.
+
+## Technical notes
+
+### Windows behavior being worked around
+
+Windows 11 supports different Picture backgrounds for different virtual desktops, but its built-in Slideshow background is not supported when multiple desktops are in use. Windows can also restore a desktop's previously saved Picture when switching to it.
+
+Wallpaper Rotator keeps one selected image as its desired Picture. At each interval it selects another image at random while avoiding an immediate repeat when possible. Between rotations it checks the active desktop; if Windows restored a different image during a desktop switch, the script reapplies its desired Picture. It never creates, switches, enumerates, or modifies virtual desktops.
+
+There is no documented API for setting the wallpaper of every inactive Windows 11 virtual desktop. The active-desktop check is the minimum workaround that avoids private shell interfaces: an inactive desktop is synchronized shortly after it becomes active.
+
+### API choice
 
 The script uses the documented Unicode `SystemParametersInfo` API with `SPI_SETDESKWALLPAPER`, `SPIF_UPDATEINIFILE`, and `SPIF_SENDWININICHANGE`.
 
-Windows also provides the newer documented `IDesktopWallpaper` COM interface (Windows 8 and later). That interface is useful for per-monitor wallpaper, positioning, and Windows slideshow control, but it does not expose Windows 11 virtual desktops. This project does not need its extra complexity and deliberately does not call its slideshow methods. `SystemParametersInfo` is the smaller, long-supported API for setting one ordinary Picture and notifying the shell.
+Windows also provides the newer documented `IDesktopWallpaper` COM interface. It adds per-monitor positioning and Windows slideshow controls, but it does not expose Windows 11 virtual desktops. Since this project needs one ordinary Picture rather than per-monitor or slideshow behavior, `SystemParametersInfo` is smaller and easier to audit.
 
-There is no documented API for setting the wallpaper of every inactive Windows 11 virtual desktop. Some projects use private shell COM interfaces for that, but those interfaces change between Windows builds. This project avoids them. Its two-second active-desktop check is the minimum workaround: inactive desktops are brought into sync shortly after they become active.
+The script deliberately avoids undocumented virtual-desktop COM interfaces and direct modification of Windows' wallpaper cache or per-desktop registry internals.
 
 Official references:
 
@@ -23,81 +149,18 @@ Official references:
 - [IDesktopWallpaper::SetWallpaper](https://learn.microsoft.com/windows/win32/api/shobjidl_core/nf-shobjidl_core-idesktopwallpaper-setwallpaper)
 - [Microsoft Support: desktop backgrounds and multiple desktops](https://support.microsoft.com/windows/change-the-desktop-background-in-windows)
 
-## Requirements
+### State and logging
 
-- Windows 11
-- Windows PowerShell 5.1 or PowerShell 7
-- A folder containing `.jpg`, `.jpeg`, `.png`, and/or `.webp` images
+The last successful image is stored in `%LOCALAPPDATA%\WallpaperRotator\state.json` to avoid an immediate repeat across restarts. Only useful errors are logged, and duplicate errors are suppressed during a run.
 
-Windows must have a codec capable of using a given format as wallpaper. JPG, JPEG, and PNG are supported on normal Windows 11 installations. WEBP files are offered to Windows directly and are skipped with an error if the installed Windows build/codecs reject them.
+### Limitations
 
-## Configure and run
+- An inactive virtual desktop is synchronized only after it becomes active, normally within `DesktopCheckSeconds`.
+- A brief flash of that desktop's previous wallpaper may be visible during switching.
+- The same Picture is applied to every monitor using the current Windows picture-fit setting; independent per-monitor rotation is out of scope.
+- Group Policy, accessibility settings, or other wallpaper software can block or overwrite changes. The script reports the error but does not fight system policy.
+- PowerShell 7 uses the same .NET P/Invoke surface, but the validation environment had only Windows PowerShell 5.1 installed.
 
-1. Copy `config.sample.json` to `config.json`.
-2. Edit `ImageFolder`. Environment variables such as `%USERPROFILE%` are supported. Relative paths are resolved relative to the config file.
-3. Test one change:
+### Validation
 
-   ```powershell
-   .\WallpaperRotator.ps1 -Once
-   ```
-
-4. Run continuously:
-
-   ```powershell
-   .\WallpaperRotator.ps1
-   ```
-
-If script execution is blocked, run this once for the downloaded/local script:
-
-```powershell
-Unblock-File .\WallpaperRotator.ps1
-```
-
-The interval defaults to 15 minutes. `DesktopCheckSeconds` controls how quickly a restored per-desktop wallpaper is corrected; it does not choose a new image. Errors are deduplicated during a run and written to `%LOCALAPPDATA%\WallpaperRotator\errors.log` by default. Successful rotations are intentionally not logged.
-
-## Start automatically at login
-
-Task Scheduler is preferred because it can run the script without a visible console.
-
-1. Open **Task Scheduler** and choose **Create Task** (not Basic Task).
-2. **General**: name it `Wallpaper Rotator`, select **Run only when user is logged on**, and leave **Run with highest privileges** cleared.
-3. **Triggers**: add **At log on** for your user.
-4. **Actions**: add **Start a program**.
-   - Program/script: `powershell.exe`
-   - Arguments (replace both paths):
-
-     ```text
-     -NoProfile -NonInteractive -WindowStyle Hidden -File "C:\path\to\WallpaperRotator.ps1" -ConfigPath "C:\path\to\config.json"
-     ```
-
-5. **Conditions**: if desired, clear **Start the task only if the computer is on AC power**.
-6. **Settings**: select **Do not start a new instance** when the task is already running.
-7. Save the task, then right-click it and choose **Run** to test it.
-
-PowerShell 7 users can substitute the full path to `pwsh.exe`. The task must run in the signed-in user's interactive session; a SYSTEM task cannot reliably change that user's wallpaper.
-
-## Configuration
-
-| Setting | Default | Meaning |
-|---|---:|---|
-| `ImageFolder` | required | Folder containing wallpaper images |
-| `IntervalMinutes` | `15` | Time between newly selected images |
-| `DesktopCheckSeconds` | `2` | Delay before correcting a wallpaper restored by a desktop switch |
-| `IncludeSubfolders` | `false` | Search recursively |
-| `ErrorLogPath` | local app data | Useful, deduplicated error log |
-
-Immediate repeats are avoided when at least two usable files exist. The last successfully selected image is remembered across restarts in `%LOCALAPPDATA%\WallpaperRotator\state.json`.
-
-## Validation
-
-The script was parsed and run with Windows PowerShell 5.1 on Windows 11 build 26100.9168. A real `-Once` call successfully changed the Picture, the prior wallpaper was then restored, and the missing-folder path was verified to exit with status 1 and one useful log entry. PowerShell 7 uses the same .NET P/Invoke surface, but was not installed in the validation environment.
-
-The validation session exposed only one virtual desktop. Microsoft documents that Picture state is per desktop and Slideshow is unsupported with multiple desktops; the active-desktop reconciliation design follows that documented behavior. A two-desktop verification is straightforward: give the desktops different Pictures, start the rotator, switch between them, and confirm that each restored Picture is replaced by the rotator's current image within `DesktopCheckSeconds`.
-
-## Limitations
-
-- An inactive virtual desktop is not modified. It is synchronized after it becomes active, normally within `DesktopCheckSeconds`.
-- A brief flash of that desktop's previously saved wallpaper may be visible during a switch.
-- With multiple monitors, the same Picture is applied using the current Windows picture-fit setting. Independent per-monitor rotation is intentionally out of scope.
-- Windows codec support determines whether WEBP can be used directly. The script does not convert images or install codecs.
-- Group Policy, accessibility settings, or wallpaper-management software can block or overwrite wallpaper changes; the script records the resulting error but does not fight system policy.
+Validated on Windows 11 build 26100.9168 with Windows PowerShell 5.1: parsing, configuration loading, a real `-Once` wallpaper change, state persistence, and missing-folder failure handling. The validation session exposed only one virtual desktop; the multi-desktop reconciliation design follows Microsoft's documented per-desktop Picture behavior and slideshow limitation.
