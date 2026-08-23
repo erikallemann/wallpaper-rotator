@@ -57,18 +57,18 @@ Task Scheduler is the recommended way to start the continuous rotator at login w
    - Leave **Run with highest privileges** cleared.
 3. Under **Triggers**, add **At log on** for your user.
 4. Under **Actions**, add **Start a program**:
-   - Program/script: `powershell.exe`
-   - Arguments, replacing both paths:
+   - Program/script: `wscript.exe`
+   - Arguments, replacing the path:
 
      ```text
-     -NoProfile -NonInteractive -WindowStyle Hidden -File "C:\path\to\WallpaperRotator.ps1" -ConfigPath "C:\path\to\config.json"
+     //B //NoLogo "C:\path\to\RunWallpaperRotatorHidden.vbs"
      ```
 
 5. Under **Conditions**, optionally clear **Start the task only if the computer is on AC power**.
 6. Under **Settings**, select **Do not start a new instance**.
 7. Save the task and choose **Run** to test it.
 
-PowerShell 7 users can use the full path to `pwsh.exe` instead. The task must run in the signed-in user's interactive session; a SYSTEM task cannot reliably change that user's wallpaper.
+`RunWallpaperRotatorHidden.vbs` is a small Windows Script Host launcher that starts PowerShell with no console window and waits for it. Waiting keeps Task Scheduler attached to the long-running rotator, so task status and **End/Run** continue to work normally. The task must run in the signed-in user's interactive session; a SYSTEM task cannot reliably change that user's wallpaper.
 
 ### Control the scheduled rotator
 
@@ -152,6 +152,8 @@ Official references:
 ### State and logging
 
 The last successful image is stored in `%LOCALAPPDATA%\WallpaperRotator\state.json` to avoid an immediate repeat across restarts. Only useful errors are logged, and duplicate errors are suppressed during a run.
+
+The scheduled task uses the built-in `wscript.exe` host and `RunWallpaperRotatorHidden.vbs` solely to suppress the otherwise persistent PowerShell console window. The wrapper launches the same auditable PowerShell script and adds no external dependency.
 
 ### Limitations
 
